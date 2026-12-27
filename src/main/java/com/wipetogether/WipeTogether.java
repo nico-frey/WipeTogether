@@ -26,6 +26,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.GameRule;
+import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -51,7 +52,6 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scoreboard.Criteria;
-import org.bukkit.scoreboard.DisplaySlot;
 import org.bukkit.scoreboard.Objective;
 import org.bukkit.scoreboard.Score;
 import org.bukkit.scoreboard.Scoreboard;
@@ -211,7 +211,7 @@ public class WipeTogether
                 saveConfig();
                 active = replacement.overworld();
             } else {
-                active = new WorldCreator(activeWorldName).environment(World.Environment.NORMAL).hardcore(true).createWorld();
+                active = new WorldCreator(activeWorldName).environment(World.Environment.NORMAL).hardcore(false).createWorld();
             }
         }
         if (active == null || active.getEnvironment() != World.Environment.NORMAL) {
@@ -248,7 +248,7 @@ public class WipeTogether
     private void restoreDimension(String name, World.Environment environment, long seed) {
         worldPath(name); // Reject paths outside the server world container.
         World world = Bukkit.getWorld(name);
-        if (world == null) world = new WorldCreator(name).environment(environment).seed(seed).hardcore(true).createWorld();
+        if (world == null) world = new WorldCreator(name).environment(environment).seed(seed).hardcore(false).createWorld();
         if (world == null || world.getEnvironment() != environment) {
             throw new IllegalStateException("Cannot restore dimension " + name);
         }
@@ -256,14 +256,14 @@ public class WipeTogether
     }
 
     private void configureHardcoreWorld(World world) {
-        boolean changed = !world.isHardcore() || world.getDifficulty() != org.bukkit.Difficulty.HARD
-                || !Boolean.FALSE.equals(world.getGameRuleValue(GameRule.DO_IMMEDIATE_RESPAWN));
+        boolean changed = world.isHardcore() || world.getDifficulty() != org.bukkit.Difficulty.HARD
+                || !Boolean.TRUE.equals(world.getGameRuleValue(GameRule.DO_IMMEDIATE_RESPAWN));
         if (changed) {
-            world.setHardcore(true);
+            world.setHardcore(false);
             world.setDifficulty(org.bukkit.Difficulty.HARD);
         }
-        // Keep the vanilla hardcore death screen and its Spectate/Title Screen choices.
-        world.setGameRule(GameRule.DO_IMMEDIATE_RESPAWN, false);
+        // Skip the death screen and respawn at once.
+        world.setGameRule(GameRule.DO_IMMEDIATE_RESPAWN, true);
         if (changed) world.save();
     }
 
@@ -350,7 +350,10 @@ public class WipeTogether
         World targetWorld = standby.overworld();
         Location newSpawn = targetWorld.getSpawnLocation().clone().add(0.5, 1.0, 0.5);
         boolean allMoved = true;
+        int seat = 0;
+        int seats = Bukkit.getOnlinePlayers().size();
         for (Player player : Bukkit.getOnlinePlayers()) {
+            Location spot = circleSpot(newSpawn, seat++, seats);
             if (migratedPlayers.contains(player.getUniqueId()) && player.getWorld().equals(targetWorld)) continue;
             try {
                 if (player.isDead()) player.spigot().respawn();
@@ -359,7 +362,7 @@ public class WipeTogether
                     continue;
                 }
                 player.closeInventory();
-                if (!player.teleport(newSpawn)) {
+                if (!player.teleport(spot)) {
                     allMoved = false;
                     continue;
                 }
@@ -431,6 +434,18 @@ public class WipeTogether
         manualReset = false;
         getLogger().info("Started run " + currentCycle + ": " + activeWorldName + " (seed " + newWorld.getSeed() + ")");
         Bukkit.getScheduler().runTaskLater(this, this::checkAndPrepareStandbyWorld, 20L * prepCooldownSeconds);
+    }
+
+    /** Places players on a ring around the spawn point, each looking at the middle. */
+    private Location circleSpot(Location center, int seat, int seats) {
+        if (seats < 2) return center;
+        double angle = 2 * Math.PI * seat / seats;
+        Location spot = center.clone().add(3 * Math.cos(angle), 0, 3 * Math.sin(angle));
+        spot.setY(center.getWorld().getHighestBlockYAt(spot.getBlockX(), spot.getBlockZ(),
+                HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1);
+        spot.setYaw((float) Math.toDegrees(angle) + 90f);
+        spot.setPitch(0f);
+        return spot;
     }
 
     private void wipePlayerProfileCompletely(Player player, World newWorld, Location newSpawn) {
@@ -505,7 +520,6 @@ public class WipeTogether
         this.sharedScoreboard = this.scoreboardManager.getNewScoreboard();
         this.deathsObjective = this.sharedScoreboard.registerNewObjective("hardcore_deaths", Criteria.DUMMY,
                 messages().component("scoreboard.title", java.util.Map.of("run", currentCycle)));
-        this.deathsObjective.setDisplaySlot(DisplaySlot.SIDEBAR);
         this.loadScoresFromConfig();
     }
 
@@ -567,7 +581,6 @@ public class WipeTogether
             this.deathsObjective.unregister();
             this.deathsObjective = this.sharedScoreboard.registerNewObjective("hardcore_deaths", Criteria.DUMMY,
                     messages().component("scoreboard.title", java.util.Map.of("run", currentCycle)));
-            this.deathsObjective.setDisplaySlot(DisplaySlot.SIDEBAR);
             for (Player onlinePlayer : Bukkit.getOnlinePlayers()) {
                 String uuidStr = onlinePlayer.getUniqueId().toString();
                 this.getConfig().set("deaths." + uuidStr + ".count", 0);
